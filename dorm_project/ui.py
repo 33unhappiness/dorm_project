@@ -1,0 +1,160 @@
+#Макаревич Никонов
+"""
+ui.py — главное окно приложения.
+"""
+import tkinter as tk
+from tkinter import ttk, messagebox
+import services
+import repository
+from models import Заявка
+
+
+class DormApp(tk.Toplevel):
+    def __init__(self, user):
+        super().__init__()
+        self.user = user
+        self.title(f"Система учёта общежития — {user.фио} ({user.роль})")
+        self.geometry("950x500")  # Сделали окно чуть шире
+        self._build_ui()
+        self.refresh_table()
+
+    def _build_ui(self):
+        toolbar = tk.Frame(self, bg="#2c5aa0", pady=5)
+        toolbar.pack(fill="x")
+        btn_style = {"bg": "#2c5aa0", "fg": "white", "relief": "flat", "padx": 10}
+
+        tk.Button(toolbar, text="Добавить заявку", command=self.open_add_window, **btn_style).pack(side="left", padx=5)
+        tk.Button(toolbar, text="Обновить", command=self.refresh_table, **btn_style).pack(side="left", padx=5)
+        tk.Button(toolbar, text="Выход", command=self.on_logout, bg="#c0392b", fg="white", relief="flat").pack(
+            side="right", padx=5)
+        tk.Button(toolbar, text="Удалить", command=self.delete_selected, bg="#c0392b", fg="white", relief="flat").pack(
+            side="right", padx=5)
+
+        # Обновили колонки таблицы
+        columns = ("ID", "Студент", "Дата подачи", "Срок", "Статус", "Комната", "Телефон", "Email")
+        self.tree = ttk.Treeview(self, columns=columns, show="headings")
+        for col in columns:
+            self.tree.heading(col, text=col)
+            self.tree.column(col, width=100, anchor="center")
+        self.tree.pack(fill="both", expand=True, padx=10, pady=10)
+        self.tree.bind("<Double-1>", self.edit_selected)
+
+    def refresh_table(self):
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+        for z in repository.get_all_requests():
+            self.tree.insert("", "end", values=(
+                z.номер_заявки, z.номер_студента, z.дата_подачи,
+                z.желаемый_срок, z.статус, z.номер_комнаты or "—",
+                z.телефон or "—", z.email or "—"
+            ))
+
+    def open_add_window(self):
+        AddWindow(self, on_success=self.refresh_table)
+
+    def delete_selected(self):
+        selected = self.tree.selection()
+        if not selected: return
+        item_id = self.tree.item(selected[0])['values'][0]
+        if messagebox.askyesno("Подтверждение", f"Удалить заявку {item_id}?"):
+            repository.delete_request(int(item_id))
+            self.refresh_table()
+
+    def edit_selected(self, event):
+        selected = self.tree.selection()
+        if not selected: return
+        item_id = self.tree.item(selected[0])['values'][0]
+        заявка = repository.get_request_by_id(int(item_id))
+        if заявка: EditWindow(self, заявка, on_success=self.refresh_table)
+
+    def on_logout(self):
+        if messagebox.askyesno("Выход", "Закрыть приложение?"):
+            self.destroy()
+            self.master.destroy()
+
+
+class AddWindow(tk.Toplevel):
+    def __init__(self, master, on_success):
+        super().__init__(master)
+        self.title("Добавление заявки")
+        self.geometry("350x550")  # Увеличили высоту для новых полей
+        self.transient(master)
+        self.grab_set()
+        self.on_success = on_success
+        self._build_ui()
+
+    def _build_ui(self):
+        pad = {"pady": 5}
+
+        tk.Label(self, text="Номер студента:").pack(**pad)
+        self.entry_student = tk.Entry(self, width=30)
+        self.entry_student.pack()
+
+        tk.Label(self, text="Дата подачи (ГГГГ-ММ-ДД):").pack(**pad)
+        self.entry_date_submit = tk.Entry(self, width=30)
+        self.entry_date_submit.pack()
+
+        tk.Label(self, text="Желаемый срок (ГГГГ-ММ-ДД):").pack(**pad)
+        self.entry_date = tk.Entry(self, width=30)
+        self.entry_date.pack()
+
+        tk.Label(self, text="Телефон (11 цифр):").pack(**pad)
+        self.entry_phone = tk.Entry(self, width=30)
+        self.entry_phone.pack()
+
+        tk.Label(self, text="Email:").pack(**pad)
+        self.entry_email = tk.Entry(self, width=30)
+        self.entry_email.pack()
+
+        tk.Label(self, text="Номер комнаты (необязательно):").pack(**pad)
+        self.entry_room = tk.Entry(self, width=30)
+        self.entry_room.pack()
+
+        tk.Button(self, text="Сохранить", command=self.save, bg="green", fg="white", width=15).pack(pady=15)
+
+    def save(self):
+        data = {
+            "номер_студента": self.entry_student.get().strip(),
+            "дата_подачи": self.entry_date_submit.get().strip(),
+            "желаемый_срок": self.entry_date.get().strip(),
+            "телефон": self.entry_phone.get().strip(),
+            "email": self.entry_email.get().strip(),
+            "номер_комнаты": self.entry_room.get().strip() or None,
+        }
+        errors = services.validate_request(data)
+        if errors:
+            messagebox.showerror("Ошибка валидации", "\n".join(errors))
+            return
+
+        services.create_request(data)
+        self.on_success()
+        self.destroy()
+
+
+# EditWindow остается без изменений
+class EditWindow(tk.Toplevel):
+    def __init__(self, master, заявка, on_success):
+        super().__init__(master)
+        self.title("Редактирование")
+        self.geometry("300x200")
+        self.transient(master)
+        self.grab_set()
+        self.заявка = заявка
+        self.on_success = on_success
+
+        tk.Label(self, text="Статус:").pack(pady=5)
+        self.combo_status = ttk.Combobox(self, values=Заявка.СТАТУСЫ, state="readonly")
+        self.combo_status.set(self.заявка.статус)
+        self.combo_status.pack()
+        tk.Label(self, text="Комната:").pack(pady=5)
+        self.entry_room = tk.Entry(self)
+        self.entry_room.insert(0, self.заявка.номер_комнаты or "")
+        self.entry_room.pack()
+        tk.Button(self, text="Сохранить", command=self.save, bg="orange").pack(pady=15)
+
+    def save(self):
+        repository.update_request_field(self.заявка.номер_заявки, "статус", self.combo_status.get())
+        repository.update_request_field(self.заявка.номер_заявки, "номер_комнаты",
+                                        self.entry_room.get().strip() or None)
+        self.on_success()
+        self.destroy()
